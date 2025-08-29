@@ -1,0 +1,446 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ===================== LOOKUP TABLES =====================
+
+model UserRole {
+  id    String @id @default(uuid()) @db.Uuid
+  name  String @unique @db.VarChar(50)
+  users User[]
+
+  @@map("user_roles")
+}
+
+model UserStatus {
+  id    String @id @default(uuid()) @db.Uuid
+  name  String @unique @db.VarChar(50)
+  users User[]
+
+  @@map("user_statuses")
+}
+
+model ContentType {
+  id       String    @id @default(uuid()) @db.Uuid
+  name     String    @unique @db.VarChar(50)
+  contents Content[]
+
+  @@map("content_types")
+}
+
+model AgeRating {
+  id          String    @id @default(uuid()) @db.Uuid
+  name        String    @unique @db.VarChar(10)
+  description String?
+  contents    Content[]
+  profiles    Profile[]
+
+  @@map("age_ratings")
+}
+
+model SubscriptionStatus {
+  id            String         @id @default(uuid()) @db.Uuid
+  name          String         @unique @db.VarChar(50)
+  subscriptions Subscription[]
+
+  @@map("subscription_statuses")
+}
+
+model BillingCycle {
+  id    String @id @default(uuid()) @db.Uuid
+  name  String @unique @db.VarChar(50)
+  plans Plan[]
+
+  @@map("billing_cycles")
+}
+
+model InvoiceStatus {
+  id       String    @id @default(uuid()) @db.Uuid
+  name     String    @unique @db.VarChar(50)
+  invoices Invoice[]
+
+  @@map("invoice_statuses")
+}
+
+model IngestJobStatus {
+  id         String      @id @default(uuid()) @db.Uuid
+  name       String      @unique @db.VarChar(50)
+  ingestJobs IngestJob[]
+
+  @@map("ingest_job_statuses")
+}
+
+model CommentStatus {
+  id       String    @id @default(uuid()) @db.Uuid
+  name     String    @unique @db.VarChar(50)
+  comments Comment[]
+
+  @@map("comment_statuses")
+}
+
+model NotificationType {
+  id            String         @id @default(uuid()) @db.Uuid
+  name          String         @unique @db.VarChar(50)
+  notifications Notification[]
+
+  @@map("notification_types")
+}
+
+model Genre {
+  id      String         @id @default(uuid()) @db.Uuid
+  name    String         @unique @db.VarChar(100)
+  content ContentGenre[]
+
+  @@map("genres")
+}
+
+// ===================== MAIN TABLES =====================
+
+model User {
+  id            String  @id @default(uuid()) @db.Uuid
+  email         String  @unique @db.VarChar(255)
+  passwordHash  String? @map("password_hash") @db.VarChar(255)
+  oauthProvider String? @map("oauth_provider") @db.VarChar(50)
+  oauthId       String? @map("oauth_id") @db.VarChar(255)
+  roleId        String  @map("role_id") @db.Uuid
+  statusId      String  @map("status_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at")
+
+  // Relations
+  role          UserRole       @relation(fields: [roleId], references: [id])
+  status        UserStatus     @relation(fields: [statusId], references: [id])
+  profiles      Profile[]
+  subscriptions Subscription[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+  ingestJobs    IngestJob[]
+
+  @@unique([oauthProvider, oauthId])
+  @@map("users")
+}
+
+model Profile {
+  id                String  @id @default(uuid()) @db.Uuid
+  userId            String  @map("user_id") @db.Uuid
+  name              String  @db.VarChar(100)
+  avatarUrl         String? @map("avatar_url")
+  language          String  @default("vi-VN") @db.Char(5)
+  parentalPinHash   String? @map("parental_pin_hash") @db.VarChar(255)
+  ageRatingLimitId  String? @map("age_rating_limit_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at")
+
+  // Relations
+  user                User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ageRatingLimit      AgeRating?             @relation(fields: [ageRatingLimitId], references: [id])
+  viewingProgress     ViewingProgress[]
+  watchlistItems      WatchlistItem[]
+  ratings             Rating[]
+  comments            Comment[]
+  commentReports      CommentReport[]
+  seriesSubscriptions SeriesSubscription[]
+
+  @@map("profiles")
+}
+
+model Content {
+  id                String    @id @default(uuid()) @db.Uuid
+  contentTypeId     String    @map("content_type_id") @db.Uuid
+  title             String    @db.VarChar(255)
+  description       String?
+  releaseDate       DateTime? @map("release_date") @db.Date
+  durationInMinutes Int?      @map("duration_in_minutes")
+  posterUrl         String?   @map("poster_url")
+  trailerUrl        String?   @map("trailer_url")
+  ageRatingId       String    @map("age_rating_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  // Relations
+  contentType         ContentType          @relation(fields: [contentTypeId], references: [id])
+  ageRating           AgeRating            @relation(fields: [ageRatingId], references: [id])
+  genres              ContentGenre[]
+  seasons             Season[]
+  viewingProgress     ViewingProgress[]
+  watchlistItems      WatchlistItem[]
+  ratings             Rating[]
+  comments            Comment[]
+  notifications       Notification[]
+  seriesSubscriptions SeriesSubscription[]
+
+  @@map("contents")
+}
+
+model ContentGenre {
+  contentId String @map("content_id") @db.Uuid
+  genreId   String @map("genre_id") @db.Uuid
+
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  genre   Genre   @relation(fields: [genreId], references: [id], onDelete: Restrict)
+
+  @@id([contentId, genreId])
+  @@map("content_genres")
+}
+
+model Season {
+  id           String    @id @default(uuid()) @db.Uuid
+  seriesId     String    @map("series_id") @db.Uuid
+  seasonNumber Int       @map("season_number")
+  title        String?   @db.VarChar(255)
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  // Relations
+  series   Content   @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  episodes Episode[]
+
+  @@unique([seriesId, seasonNumber])
+  @@map("seasons")
+}
+
+model Episode {
+  id                String    @id @default(uuid()) @db.Uuid
+  seasonId          String    @map("season_id") @db.Uuid
+  episodeNumber     Int       @map("episode_number")
+  title             String    @db.VarChar(255)
+  description       String?
+  durationInMinutes Int?      @map("duration_in_minutes")
+  hlsManifestUrl    String?   @map("hls_manifest_url")
+  thumbnailUrl      String?   @map("thumbnail_url")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  // Relations
+  season          Season            @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  viewingProgress ViewingProgress[]
+  ingestJobs      IngestJob[]
+
+  @@unique([seasonId, episodeNumber])
+  @@map("episodes")
+}
+
+model ViewingProgress {
+  id              String   @id @default(uuid()) @db.Uuid
+  profileId       String   @map("profile_id") @db.Uuid
+  contentId       String?  @map("content_id") @db.Uuid
+  episodeId       String?  @map("episode_id") @db.Uuid
+  progressSeconds Int      @map("progress_seconds")
+  lastWatchedAt   DateTime @default(now()) @map("last_watched_at")
+
+  // Relations
+  profile Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  content Content? @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  episode Episode? @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, contentId, episodeId])
+  @@map("viewing_progress")
+}
+
+model WatchlistItem {
+  id        String   @id @default(uuid()) @db.Uuid
+  profileId String   @map("profile_id") @db.Uuid
+  contentId String   @map("content_id") @db.Uuid
+  addedAt   DateTime @default(now()) @map("added_at")
+
+  // Relations
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, contentId])
+  @@map("watchlist_items")
+}
+
+model Rating {
+  id          String   @id @default(uuid()) @db.Uuid
+  profileId   String   @map("profile_id") @db.Uuid
+  contentId   String   @map("content_id") @db.Uuid
+  ratingValue Int      @map("rating_value") @db.SmallInt
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  // Relations
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, contentId])
+  @@map("ratings")
+}
+
+model Comment {
+  id              String   @id @default(uuid()) @db.Uuid
+  profileId       String   @map("profile_id") @db.Uuid
+  contentId       String   @map("content_id") @db.Uuid
+  parentCommentId String?  @map("parent_comment_id") @db.Uuid
+  content         String
+  statusId        String   @map("status_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at")
+
+  // Relations
+  profile       Profile         @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  contentItem   Content         @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  parentComment Comment?        @relation("CommentReplies", fields: [parentCommentId], references: [id], onDelete: Cascade)
+  replies       Comment[]       @relation("CommentReplies")
+  status        CommentStatus   @relation(fields: [statusId], references: [id])
+  reports       CommentReport[]
+
+  @@map("comments")
+}
+
+model CommentReport {
+  id                String   @id @default(uuid()) @db.Uuid
+  commentId         String   @map("comment_id") @db.Uuid
+  reporterProfileId String   @map("reporter_profile_id") @db.Uuid
+  reason            String?
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  // Relations
+  comment         Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  reporterProfile Profile @relation(fields: [reporterProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([commentId, reporterProfileId])
+  @@map("comment_reports")
+}
+
+model Notification {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  typeId           String   @map("type_id") @db.Uuid
+  title            String   @db.VarChar(255)
+  message          String?
+  relatedContentId String?  @map("related_content_id") @db.Uuid
+  isRead           Boolean  @default(false) @map("is_read")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  // Relations
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type           NotificationType @relation(fields: [typeId], references: [id])
+  relatedContent Content?         @relation(fields: [relatedContentId], references: [id], onDelete: SetNull)
+
+  @@map("notifications")
+}
+
+model SeriesSubscription {
+  id           String   @id @default(uuid()) @db.Uuid
+  profileId    String   @map("profile_id") @db.Uuid
+  seriesId     String   @map("series_id") @db.Uuid
+  subscribedAt DateTime @default(now()) @map("subscribed_at")
+
+  // Relations
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  series  Content @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, seriesId])
+  @@map("series_subscriptions")
+}
+
+model Plan {
+  id              String   @id @default(uuid()) @db.Uuid
+  name            String   @db.VarChar(100)
+  description     String?
+  price           Decimal  @db.Decimal(10, 2)
+  currency        String   @default("VND") @db.VarChar(3)
+  billingCycleId  String   @map("billing_cycle_id") @db.Uuid
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  // Relations
+  billingCycle  BillingCycle   @relation(fields: [billingCycleId], references: [id])
+  subscriptions Subscription[]
+
+  @@map("plans")
+}
+
+model PromoCode {
+  id                 String    @id @default(uuid()) @db.Uuid
+  code               String    @unique @db.VarChar(50)
+  discountPercentage Decimal?  @map("discount_percentage") @db.Decimal(5, 2)
+  discountAmount     Decimal?  @map("discount_amount") @db.Decimal(10, 2)
+  expiresAt          DateTime? @map("expires_at")
+  maxUses            Int?      @map("max_uses")
+  currentUses        Int       @default(0) @map("current_uses")
+  isActive           Boolean   @default(true) @map("is_active")
+
+  @@map("promo_codes")
+}
+
+model Subscription {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  planId     String    @map("plan_id") @db.Uuid
+  statusId   String    @map("status_id") @db.Uuid
+  startDate  DateTime  @map("start_date")
+  endDate    DateTime? @map("end_date")
+  autoRenews Boolean   @default(true) @map("auto_renews")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  // Relations
+  user     User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan     Plan               @relation(fields: [planId], references: [id], onDelete: Restrict)
+  status   SubscriptionStatus @relation(fields: [statusId], references: [id])
+  invoices Invoice[]
+
+  @@map("subscriptions")
+}
+
+model Invoice {
+  id                 String    @id @default(uuid()) @db.Uuid
+  subscriptionId     String    @map("subscription_id") @db.Uuid
+  amountDue          Decimal   @map("amount_due") @db.Decimal(10, 2)
+  amountPaid         Decimal?  @map("amount_paid") @db.Decimal(10, 2)
+  statusId           String    @map("status_id") @db.Uuid
+  dueDate            DateTime? @map("due_date") @db.Date
+  paidAt             DateTime? @map("paid_at")
+  paymentGatewayRef  String?   @map("payment_gateway_ref") @db.VarChar(255)
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  // Relations
+  subscription Subscription  @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  status       InvoiceStatus @relation(fields: [statusId], references: [id])
+
+  @@map("invoices")
+}
+
+model IngestJob {
+  id                 String    @id @default(uuid()) @db.Uuid
+  episodeId          String?   @unique @map("episode_id") @db.Uuid
+  submittedByUserId  String?   @map("submitted_by_user_id") @db.Uuid
+  sourceFilePath     String    @map("source_file_path")
+  statusId           String    @map("status_id") @db.Uuid
+  progressPercentage Int       @default(0) @map("progress_percentage") @db.SmallInt
+  errorLog           String?   @map("error_log")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  completedAt        DateTime? @map("completed_at")
+
+  // Relations
+  episode       Episode?        @relation(fields: [episodeId], references: [id], onDelete: SetNull)
+  submittedBy   User?           @relation(fields: [submittedByUserId], references: [id], onDelete: SetNull)
+  status        IngestJobStatus @relation(fields: [statusId], references: [id])
+
+  @@map("ingest_jobs")
+}
+
+model AuditLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  actorUserId  String?  @map("actor_user_id") @db.Uuid
+  action       String   @db.VarChar(255)
+  targetEntity String?  @map("target_entity") @db.VarChar(100)
+  targetId     String?  @map("target_id")
+  details      Json?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  // Relations
+  actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@map("audit_logs")
+}

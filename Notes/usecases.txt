@@ -1,0 +1,206 @@
+Đề cương triển khai dự án phần mềm Xem phim trực tuyến (OTT) sử dụng Node.js (Backend), React.js (Frontend), PostgreSQL (CSDL). Tài liệu được viết theo hướng MVP → mở rộng, áp dụng Agile/Scrum (Sprint 2 tuần), có thể triển khai on premise hoặc cloud (khuyến nghị cloud + CDN).
+________________________________________
+1) Mục tiêu dự án
+Mục tiêu tổng quát
+•	Xây dựng nền tảng xem phim trực tuyến ổn định, trải nghiệm mượt, hỗ trợ adaptive streaming (HLS/DASH), phụ đề, đa ngôn ngữ, đa thiết bị (Web/Mobile Web/TV Browser).
+•	Cho phép quản trị nội dung, cấp phát bản quyền (DRM), theo dõi hành vi người dùng, mô hình thu phí (SVOD/TVOD/hybrid).
+Mục tiêu định lượng (KPIs giai đoạn MVP)
+•	TTFMP (First Meaningful Paint) ≤ 2.5s trên kết nối 4G; Startup video ≤ 3s (p95).
+•	Uptime ≥ 99.5% trong giờ cao điểm.
+•	Tỷ lệ play success ≥ 98%, rebuffering ratio ≤ 1.5%.
+•	Khả năng phục vụ đồng thời 5.000 concurrent viewers (mở rộng tuyến tính).
+________________________________________
+2) Phạm vi chức năng
+2.1. MVP (Phiên bản khả dụng tối thiểu)
+Người dùng cuối
+•	Đăng ký/Đăng nhập (Email/OTP/OAuth), quản lý hồ sơ (avatar, ngôn ngữ), Parental Control.
+•	Duyệt danh mục, bộ lọc, search gợi ý.
+•	Trang chi tiết phim: mô tả, trailer, tập, phụ đề/âm thanh, đề xuất liên quan.
+•	Xem phim Adaptive Streaming (HLS), chọn phụ đề, continue watching, watchlist.
+•	Đánh giá, bình luận (moderation cơ bản).
+•	Thông báo (email/in-app) về tập mới, khuyến mãi.
+•	Thanh toán cơ bản (thẻ quốc tế/địa phương) & hóa đơn điện tử.
+Quản trị viên (CMS)
+•	Quản lý phim/tập/thể loại, metadata, poster/trailer.
+•	Ingest nội dung (upload → transcode → đóng gói HLS), quản lý phụ đề (.vtt, .srt).
+•	Quản lý người dùng, phân quyền.
+•	Gói cước, mã khuyến mãi.
+•	Dashboard: lượt xem, doanh thu, lỗi playback top.
+2.2. Giai đoạn mở rộng
+•	DRM (Widevine/PlayReady/FairPlay), watermarking.
+•	Profile đa thiết bị, giới hạn số phiên đăng nhập.
+•	Elasticsearch cho tìm kiếm toàn văn, gợi ý theo hành vi (CF đơn giản / content-based).
+•	Ứng dụng mobile (React Native) & Smart TV.
+•	Live streaming (nếu cần), multi-CDN, edge caching tùy chỉnh.
+•	Hỗ trợ cổng thanh toán nội địa (Momo, ZaloPay, VNPay), gói thuê bao linh hoạt.
+•	A/B testing, feature flags.
+________________________________________
+3) Kiến trúc hệ thống tổng thể
+3.1. Sơ đồ bối cảnh (mô tả logic)
+[Browser/Mobile] --HTTPS--> [Web App (React/Next.js)]
+                              |
+                              v
+                         [API Gateway]
+                              |
+     ----------------------------------------------------------
+     |            |               |             |            |
+ [Auth Svc]   [Catalog Svc]   [Playback Svc] [Payment Svc] [User Svc]
+     |            |               |             |            |
+   [PostgreSQL] [PostgreSQL]   [License/DRM] [Payment PG] [Redis Cache]
+                    |               |
+                 [Elasticsearch]*   |
+                                     v
+                          [CDN] <-- [Object Storage]
+                                     ^
+                              [Transcode Workers]
+                                   (FFmpeg)
+* Elasticsearch cho full text search (mở rộng).
+3.2. Lựa chọn công nghệ
+•	Frontend: React 18 + Next.js (SSR/SSG), TypeScript, Zustand/Redux, Tailwind, Video.js/Shaka Player.
+•	Backend: Node.js 20, NestJS (hoặc Express + ts), REST (hoặc GraphQL cho BFF), JWT/OAuth2.
+•	Database: PostgreSQL 15+, Prisma/TypeORM, Redis cho cache/session/rate limit.
+•	Search: Elasticsearch/OpenSearch (phase 2).
+•	Streaming: FFmpeg pipeline, HLS (mặc định), DASH (phase 2), DRM (phase 2).
+•	Storage & CDN: Object Storage (S3/Azure Blob/MinIO), CDN (CloudFront/Azure CDN/Cloudflare).
+•	Messaging: Kafka/RabbitMQ (ingest, transcode, analytics).
+•	Observability: OpenTelemetry, Prometheus + Grafana, ELK/EFK (logs).
+•	Security: WAF, Rate limiting, CSP, CORS, Secrets Vault (Azure Key Vault/HashiCorp).
+3.3. Các dịch vụ chính
+•	Auth Service: OAuth2/OIDC (Keycloak/Azure AD B2C), MFA, refresh token rotation, session quản lý thiết bị.
+•	Catalog Service: metadata, thể loại, tags, tìm kiếm cơ bản (Postgres trigram), caching.
+•	Playback Service: cấp URL HLS tạm thời, ký URL (pre-signed), kiểm soát geofencing, bitrate ladder.
+•	DRM Service (phase 2): cấp license (Widevine/PlayReady), tích hợp với packager.
+•	Payment Service: gói cước, hoá đơn, webhook cổng thanh toán, retry.
+•	Ingest/Transcode Worker: hàng đợi job, FFmpeg preset, tạo renditions, thumbnails, subtitles mux.
+•	Analytics/Event Service: trạng thái play, errors, QoE; batch sang warehouse (mở rộng).
+3.4. Thiết kế dữ liệu (khái quát)
+•	users, user_profiles, sessions, devices
+•	movies, seasons, episodes, genres, movie_genres
+•	assets (master, renditions, subtitles, posters)
+•	playbacktokens, drmkeys (phase 2)
+•	subscriptions, plans, payments, invoices, promos
+•	watchlist, continue_watching, ratings, comments
+•	eventsplayback, eventsqoe (analytics)
+3.5. Phi chức năng
+•	Hiệu năng: p95 API < 200ms; startup play < 3s.
+•	Bảo mật: OWASP ASVS, rate limit, input validation, CSP, HTTPS/TLS1.2+, RBAC.
+•	Khả dụng: multi AZ (cloud), blue/green hoặc canary.
+•	Khả năng mở rộng: stateless backend, auto scaling, CDN cache hit ≥ 80%.
+•	Tuân thủ: bảo vệ dữ liệu cá nhân (PDP), lưu trữ logs theo quy định, PCI DSS (khi xử lý thanh toán).
+________________________________________
+4) Các giai đoạn triển khai
+GĐ 0 — Khởi động & Phân tích (2 tuần)
+•	Xác định yêu cầu, MVP vs Phase 2, personas, luồng nghiệp vụ, SLA/SLO.
+•	Kiến trúc đích & lựa chọn cloud/CDN, ước tính chi phí băng thông.
+•	Kế hoạch test, bảo mật, tuân thủ. Deliverables: Vision deck, SRS, Architecture Decision Records (ADRs), ROM cost.
+GĐ 1 — Thiết kế chi tiết (3 tuần)
+•	API design (OpenAPI), schema CSDL, ERD, sample payloads.
+•	Luồng ingest/transcode, bitrate ladder, phụ đề.
+•	Thiết kế UI/UX (Figma), Design System. Deliverables: HLD/LLD, OpenAPI spec, Figma prototype, test plan.
+GĐ 2 — Thiết lập hạ tầng & CI/CD (2 tuần)
+•	IaC (Terraform/Bicep), môi trường Dev/Staging/Prod, GitHub Actions/Azure DevOps, container registry.
+•	Observability (logs/metrics/traces), secrets, WAF, CDN. Deliverables: Pipelines chạy xanh, môi trường sẵn sàng.
+GĐ 3 — Phát triển MVP (8 tuần, song song)
+•	Backend: Auth, Catalog, Playback (HLS không DRM), Payment cơ bản, Watchlist/Continue watching.
+•	Frontend: Next.js app, catalog, search, detail, player, profile, checkout.
+•	CMS: CRUD phim/tập, upload → queue transcode.
+•	Workers: ingest + FFmpeg presets, upload renditions → Object Storage. Deliverables: MVP end-to-end trên Staging.
+GĐ 4 — Kiểm thử & Hiệu năng (3 tuần)
+•	Unit/Integration/E2E (Jest, Playwright/Cypress), contract test, security test (SAST/DAST).
+•	Kiểm thử tải: k6 (login, browse, playback token issue), tuning cache/DB.
+•	Khắc phục lỗi, hardening (headers/CSP), backup/restore drill. Deliverables: Báo cáo test, chứng cứ hiệu năng p95 đạt mục tiêu.
+GĐ 5 — Triển khai thí điểm & Go Live (2 tuần)
+•	Canary 5→25→100%, giám sát lỗi QoE, runbook vận hành, đào tạo CS & vận hành.
+•	Kế hoạch truyền thông & hỗ trợ người dùng đầu tiên. Deliverables: Prod live, post launch report (D+7).
+GĐ 6 — Bảo trì & Mở rộng (liên tục)
+•	DRM, Elasticsearch, đề xuất nội dung, app mobile/TV, thanh toán nội địa, A/B test.
+•	SLA 24/7, SOC alerting, tối ưu chi phí CDN/băng thông.
+________________________________________
+5) Nhân sự & vai trò (đề xuất tối thiểu cho MVP)
+Vai trò	Số lượng	Nhiệm vụ chính
+Product Owner	1	Ưu tiên backlog, chấp thuận tính năng
+Scrum Master / PM	1	Vận hành Agile, quản trị tiến độ/nguy cơ
+Solution/Cloud Architect	1	Kiến trúc, bảo mật, chi phí, ADR
+Backend Engineer (Node.js/Nest)	3	API, services, workers, integrations
+Frontend Engineer (React/Next)	2	UI/UX, player, SSR, tối ưu FE
+DevOps/SRE	1	IaC, CI/CD, observability, scaling
+QA Engineer	2	Test plan, E2E, performance, regression
+UI/UX Designer	1	Figma, design system
+Data/Video Engineer	1	Transcode pipeline, bitrate ladder, DRM (phase 2)
+SecOps (part-time)	0.5	SAST/DAST, WAF, policy, pentest coordination
+Content Ops (CMS)	1	Ingest metadata, QC nội dung
+Tổng core team MVP ~ 13 người (có thể 10–11 nếu kiêm nhiệm).
+________________________________________
+6) Công cụ & công nghệ sử dụng
+•	Quản lý dự án: Azure DevOps Boards / Jira, Confluence/Wiki.
+•	Repo & CI/CD: GitHub/GitLab, GitHub Actions/Azure Pipelines, SonarQube.
+•	Chất lượng: Jest, Supertest, Cypress/Playwright, k6, Postman/Newman.
+•	Bảo mật: Snyk/Dependabot, OWASP ZAP, Trivy, Vault/Azure Key Vault.
+•	Streaming stack: FFmpeg, Shaka Packager (DRM), Video.js/Shaka Player.
+•	DB & Cache: PostgreSQL, Redis; Prisma/TypeORM; pgBouncer.
+•	Search: Elasticsearch/OpenSearch (phase 2).
+•	Observability: Prometheus, Grafana, Loki/ELK, OpenTelemetry.
+•	Infra: Docker, Kubernetes (AKS/EKS), Terraform/Bicep.
+•	CDN/Storage: CloudFront/Cloudflare/Azure CDN; S3/Azure Blob/MinIO.
+•	Thanh toán: Stripe/Adyen (quốc tế), Momo/ZaloPay/VNPay (địa phương – phase 2).
+________________________________________
+7) Rủi ro & phương án xử lý
+Rủi ro	Ảnh hưởng	Ứng phó
+Băng thông/CDN đội chi phí	Cao	ABR hợp lý, cache-control, prefetch thumbnail, multi-CDN, theo dõi cost per streamed hour
+Không có DRM ngay	Rò rỉ nội dung	MVP giới hạn nội dung, watermarking mềm; phase 2 tích hợp Widevine/PlayReady
+Tắc nghẽn transcode	Delay phát hành	Autoscale workers, hàng đợi ưu tiên, profile preset tối ưu, spot instances
+Hiệu năng DB	Chậm/tắc nghẽn	Read replicas, pgBouncer, index/tuning, CQRS cho analytics
+Sự cố thanh toán/webhook	Mất doanh thu	Queue + retry với idempotency key, reconcile định kỳ
+Sự cố QoE trên thiết bị cũ	Trải nghiệm kém	Feature detection, fallback, bộ test cross device, player ABR tuning
+Tấn công bảo mật (DDoS/OWASP)	Rủi ro pháp lý/dữ liệu	WAF, rate limit, SAST/DAST, zero trust, backup/restore drill, encryption at rest/in transit
+Chậm tiến độ/thiếu nguồn lực	Trễ Go Live	Ưu tiên MVP, tách nhỏ scope, thuê ngoài chuyên gia video nếu cần
+Tuân thủ dữ liệu cá nhân	Pháp lý	Data minimization, consent, retention policy, DPO review, logging & audit trail
+________________________________________
+8) Kế hoạch thời gian (Timeline đề xuất ~20 tuần)
+Giả định bắt đầu 01/09/2025, Sprint 2 tuần. Một số track chạy song song.
+Giai đoạn	Thời gian	Tuần (dự kiến)	Ghi chú
+GĐ0: Khởi động & Phân tích	2 tuần	01/09 → 14/09	SRS, ADR, KPI
+GĐ1: Thiết kế chi tiết	3 tuần	15/09 → 05/10	API spec, Figma, ERD
+GĐ2: Hạ tầng & CI/CD	2 tuần	29/09 → 12/10	IaC, Staging, observability
+GĐ3: Dev MVP (Sprint 1–4)	8 tuần	06/10 → 30/11	Backend/Frontend/CMS/Workers
+GĐ4: Kiểm thử & Tối ưu	3 tuần	01/12 → 21/12	Performance, bảo mật
+GĐ5: Pilot & Go Live	2 tuần	22/12 → 04/01/2026	Canary, đào tạo, truyền thông
+Tổng	20 tuần	01/09 → 04/01/2026	Go Live trước Tết Dương lịch
+Lưu ý: Có thể rút xuống 16–18 tuần nếu giảm scope (ví dụ hoãn thanh toán nội địa & đề xuất nội dung).
+________________________________________
+9) Chiến lược kiểm thử (tóm tắt)
+•	Unit/Integration: coverage ≥ 80% dịch vụ trọng yếu.
+•	E2E: happy paths (đăng nhập → chọn phim → xem → thanh toán), error paths.
+•	Performance: k6 với kịch bản 5.000 CCU, mục tiêu p95 đáp ứng.
+•	Security: SAST/DAST, dependency scanning, secrets scanning.
+•	Cross device: Chrome/Firefox/Safari/Edge + Android/iOS webview phổ biến.
+•	UAT: checklist theo user journeys; chốt tiêu chí Definition of Done.
+________________________________________
+10) Quy trình vận hành & triển khai
+•	Branching: trunk based hoặc GitFlow (release branch theo sprint).
+•	CI/CD: build → test → security scan → containerize → deploy (blue/green/canary).
+•	Rollback: auto rollback khi SLO/QoE breach.
+•	Giám sát: dashboard QoE (startup time, rebuffering), alerts (p95/p99, error rate).
+•	Sao lưu & DR: snapshot DB hằng ngày, RPO ≤ 15’, RTO ≤ 1h (Staging = DR warm).
+________________________________________
+11) Roadmap mở rộng sau MVP (3–6 tháng)
+1.	DRM đầy đủ (Widevine/PlayReady), watermarking.
+2.	Search nâng cao (Elasticsearch), gợi ý nội dung cơ bản.
+3.	Ứng dụng Mobile/TV (React Native/TV).
+4.	Thanh toán nội địa, gói gia đình, chia sẻ tài khoản có kiểm soát thiết bị.
+5.	A/B testing, feature flags, personalization nâng sâu.
+6.	Live streaming & catch up (nếu chiến lược nội dung cần).
+________________________________________
+Tài liệu bàn giao/deliverables đi kèm
+•	Project Charter, SRS, HLD/LLD + ADRs, Test Plan/Reports, Runbook vận hành, Tài liệu bảo mật, SOP ingest.
+•	Bộ config FFmpeg presets, bitrate ladder chuẩn (240p → 1080p/2160p tùy nội dung).
+________________________________________
+Gợi ý bước tiếp theo
+1.	Xác nhận phạm vi MVP (đặc biệt: có DRM ở MVP không? có cần thanh toán nội địa ngay không?).
+2.	Chốt mục tiêu tải đồng thời & ngân sách CDN/băng thông để tối ưu kiến trúc.
+3.	Tôi có thể chuyển đề cương này thành tài liệu .docx hoặc slide .pptx (kèm sơ đồ kiến trúc) nếu anh/chị muốn.
+Anh/Chị có muốn tôi:
+•	Điều chỉnh timeline theo mốc phát hành nội bộ?
+•	Bổ sung ước tính chi phí hạ tầng/CDN theo 2–3 kịch bản CCU?
+•	Xuất bản đề cương thành file Word/PowerPoint để dùng ngay với đội dự án?
+

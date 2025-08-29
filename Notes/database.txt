@@ -1,0 +1,3 @@
+Server: localhost (postgresql 17.5)
+user: tttknl
+password: Dnict@@123@

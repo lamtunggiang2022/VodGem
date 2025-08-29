@@ -1,0 +1,82 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: vodgem-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: vodgem
+      POSTGRES_USER: vodgem_user
+      POSTGRES_PASSWORD: vodgem_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./Notes/vodgem_postgres_schema.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - vodgem-network
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: vodgem-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - vodgem-network
+
+  # VodGem Backend API
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vodgem-backend
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: "postgresql://vodgem_user:vodgem_password@postgres:5432/vodgem?schema=public"
+      DIRECT_URL: "postgresql://vodgem_user:vodgem_password@postgres:5432/vodgem?schema=public"
+      REDIS_URL: "redis://redis:6379"
+      JWT_SECRET: "your-super-secret-jwt-key-change-in-production"
+      REFRESH_TOKEN_SECRET: "your-super-secret-refresh-token-key"
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - vodgem-network
+    volumes:
+      - uploads_data:/app/uploads
+      - transcoded_data:/app/transcoded
+
+  # Nginx Reverse Proxy (Optional)
+  nginx:
+    image: nginx:alpine
+    container_name: vodgem-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - backend
+    networks:
+      - vodgem-network
+
+volumes:
+  postgres_data:
+  redis_data:
+  uploads_data:
+  transcoded_data:
+
+networks:
+  vodgem-network:
+    driver: bridge

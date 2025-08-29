@@ -1,0 +1,70 @@
+### Health check
+GET http://localhost:3001/api/health
+
+### Đăng ký tài khoản
+POST http://localhost:3001/api/auth/register
+Content-Type: application/json
+
+{
+  "email": "user1@example.com",
+  "password": "SecurePassword123!",
+  "name": "User One",
+  "language": "vi-VN"
+}
+
+### Đăng nhập
+POST http://localhost:3001/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "user1@example.com",
+  "password": "SecurePassword123!"
+}
+
+### Refresh token
+POST http://localhost:3001/api/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "<refresh_token>"
+}
+
+### Lấy danh sách phim (có filter)
+GET http://localhost:3001/api/catalog/movies?q=action&page=1&limit=10
+
+### Lấy chi tiết phim
+GET http://localhost:3001/api/catalog/movies/<movie_id>
+
+### Lấy profile người dùng (cần Bearer token)
+GET http://localhost:3001/api/users/me/profile
+Authorization: Bearer <access_token>
+
+### Cập nhật profile
+PUT http://localhost:3001/api/users/me/profile
+Authorization: Bearer <access_token>
+Content-Type: application/json
+
+{
+  "name": "User Updated",
+  "avatarUrl": "https://example.com/avatar.jpg",
+  "language": "en-US"
+}
+
+### Lấy tiến độ xem
+GET http://localhost:3001/api/users/me/progress?page=1&limit=10
+Authorization: Bearer <access_token>
+
+### Cập nhật tiến độ xem
+PUT http://localhost:3001/api/users/me/progress
+Authorization: Bearer <access_token>
+Content-Type: application/json
+
+{
+  "contentId": "<movie_id>",
+  "progressSeconds": 1200
+}
+
+{
+  "episodeId": "<episode_id>",
+  "progressSeconds": 600
+}

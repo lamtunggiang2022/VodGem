@@ -1,0 +1,363 @@
+{
+  "projectInfo": {
+    "title": "Nền tảng Xem Phim Trực Tuyến (MVP)",
+    "version": "1.0",
+    "date": "2025-08-29",
+    "requester": "Lâm Tùng Giang",
+    "author": "M365 Copilot"
+  },
+  "scope": {
+    "purpose": "Tài liệu mô tả chi tiết các Use Case cho Backend và Frontend của hệ thống xem phim trực tuyến ở phạm vi MVP: xác thực, duyệt & tìm kiếm nội dung, phát video HLS, tương tác xã hội, thông báo, thanh toán, và CMS quản trị.",
+    "inScope": "Áp dụng cho web app (React/Next.js) và backend dịch vụ Node.js/NestJS với cơ sở dữ liệu PostgreSQL.",
+    "outOfScope": [
+      "DRM nâng cao",
+      "Live streaming",
+      "Ứng dụng mobile/TV (sẽ nằm ở phase sau)"
+    ]
+  },
+  "definitions": [
+    { "acronym": "MVP", "meaning": "Minimum Viable Product" },
+    { "acronym": "HLS", "meaning": "HTTP Live Streaming" },
+    { "acronym": "OTP", "meaning": "One-Time Password" },
+    { "acronym": "RBAC", "meaning": "Role-Based Access Control" },
+    { "acronym": "CDN", "meaning": "Content Delivery Network" },
+    { "acronym": "PG", "meaning": "Payment Gateway" }
+  ],
+  "actors": [
+    "Người dùng (Viewer/Subscriber)",
+    "Quản trị viên (Admin/Content Ops)",
+    "Payment Gateway (PG)",
+    "Dịch vụ Email/Notification",
+    "CDN / Object Storage",
+    "Transcode Worker (FFmpeg)",
+    "Auth Provider (OAuth/OTP)"
+  ],
+  "backendUseCases": [
+    {
+      "id": "BE-01",
+      "title": "Đăng ký tài khoản (Email/OTP/OAuth)",
+      "description": "Người dùng tạo tài khoản mới qua email + mật khẩu, hoặc xác thực bằng OTP/OAuth.",
+      "priority": "Cao",
+      "preconditions": "Email chưa tồn tại (luồng email); hệ thống OTP/OAuth hoạt động.",
+      "postconditions": "Tạo user mới, khởi tạo hồ sơ, phát hành access/refresh token.",
+      "basicFlow": [
+        "Người dùng gửi yêu cầu đăng ký (email + mật khẩu hoặc yêu cầu OTP hoặc OAuth).",
+        "Hệ thống phát OTP (nếu dùng OTP) hoặc nhận callback từ OAuth.",
+        "Xác thực OTP/token; tạo user và hồ sơ mặc định.",
+        "Phát hành access token + refresh token và trả về client."
+      ],
+      "exceptionFlow": [
+        "Email đã tồn tại → trả 409.",
+        "OTP sai/hết hạn → trả 400/401, cho phép yêu cầu OTP mới với giới hạn tần suất.",
+        "OAuth token không hợp lệ → trả 401."
+      ],
+      "businessRules": [
+        "Giới hạn yêu cầu OTP theo IP/email.",
+        "Mật khẩu tuân thủ chính sách độ mạnh.",
+        "Refresh token rotation và có thể thu hồi theo thiết bị."
+      ],
+      "apiMapping": [
+        "POST /auth/register",
+        "POST /auth/otp/request",
+        "POST /auth/otp/verify",
+        "POST /auth/oauth/callback"
+      ],
+      "nonFunctionalRequirements": ["p95 API < 200ms", "Log audit tạo tài khoản"]
+    },
+    {
+      "id": "BE-02",
+      "title": "Đăng nhập & phiên",
+      "description": "Người dùng đăng nhập bằng email/mật khẩu, OTP hoặc OAuth, hệ thống cấp token và ghi nhận thiết bị.",
+      "priority": "Cao",
+      "preconditions": "Tài khoản ở trạng thái hoạt động.",
+      "postconditions": "Tạo phiên mới, cấp access/refresh token; có thể revoke theo thiết bị.",
+      "apiMapping": ["POST /auth/login", "POST /auth/token/refresh", "POST /auth/logout"],
+      "nonFunctionalRequirements": ["Rate limit đăng nhập/OTP", "Bảo vệ CSRF cho web"]
+    },
+    {
+      "id": "BE-03",
+      "title": "Quản lý hồ sơ & Parental Control",
+      "description": "Cập nhật avatar, ngôn ngữ, đặt/đổi PIN parental và giới hạn độ tuổi xem.",
+      "priority": "Cao",
+      "preconditions": "Đã đăng nhập.",
+      "apiMapping": ["GET/PUT /users/me/profile", "PUT /users/me/parental"],
+      "nonFunctionalRequirements": ["Rate limit thử PIN", "Không log giá trị PIN"]
+    },
+    {
+      "id": "BE-04",
+      "title": "Duyệt danh mục & Bộ lọc",
+      "description": "Cung cấp API danh sách nội dung theo bộ sưu tập, thể loại, lọc, sắp xếp.",
+      "priority": "Cao",
+      "apiMapping": ["GET /catalog/collections", "GET /catalog/movies?genre=...&year=...&sort=..."],
+      "nonFunctionalRequirements": ["p95 < 200ms với Redis cache", "Pagination chuẩn hóa"]
+    },
+    {
+      "id": "BE-05",
+      "title": "Tìm kiếm gợi ý (Autosuggest)",
+      "description": "Đưa ra gợi ý nhanh theo từ khóa người dùng nhập.",
+      "priority": "Cao",
+      "preconditions": "Có chỉ mục tìm kiếm (Postgres trigram hoặc ES ở phase sau).",
+      "apiMapping": ["GET /search/suggest?q=..."],
+      "nonFunctionalRequirements": ["Rate limit", "TTL cache ngắn (10–30s)"]
+    },
+    {
+      "id": "BE-06",
+      "title": "Trang chi tiết phim",
+      "description": "Trả metadata chi tiết, trailer, danh sách tập, track audio/phụ đề, đề xuất liên quan.",
+      "priority": "Cao",
+      "postconditions": "Kết quả có cờ yêu cầu PIN nếu vượt rating.",
+      "apiMapping": ["GET /catalog/movies/{id}", "GET /catalog/movies/{id}/related"],
+      "nonFunctionalRequirements": ["Không lộ artwork nhạy cảm khi requiresPin = true"]
+    },
+    {
+      "id": "BE-07",
+      "title": "Cấp quyền xem & URL HLS",
+      "description": "Xác thực quyền truy cập và phát hành URL HLS được ký (pre-signed) với TTL ngắn.",
+      "priority": "Cao",
+      "preconditions": "Người dùng có gói hợp lệ; nội dung được đóng gói HLS.",
+      "postconditions": "Trả về hlsUrl + playbackToken; log phiên phát.",
+      "apiMapping": ["POST /playback/start"],
+      "nonFunctionalRequirements": ["TTL URL 5–10 phút", "Log QoE/phiên phát"]
+    },
+    {
+      "id": "BE-08",
+      "title": "Continue Watching (tiến độ xem)",
+      "description": "Ghi nhận và trả về tiến độ xem của người dùng.",
+      "priority": "Cao",
+      "postconditions": "Tiến độ được lưu trữ idempotent.",
+      "apiMapping": ["PUT /users/me/progress", "GET /users/me/progress?limit=..."],
+      "nonFunctionalRequirements": ["Debounce/throttle phía BE", "Tối đa 1 yêu cầu/15s/user"]
+    },
+    {
+      "id": "BE-09",
+      "title": "Watchlist (thêm/xóa/xem)",
+      "description": "Quản lý danh sách xem sau của người dùng.",
+      "priority": "Cao",
+      "apiMapping": [
+        "POST /users/me/watchlist",
+        "DELETE /users/me/watchlist/{id}",
+        "GET /users/me/watchlist"
+      ]
+    },
+    {
+      "id": "BE-10",
+      "title": "Đánh giá & Bình luận (moderation)",
+      "description": "Cho phép đánh giá 1–5 sao và bình luận, có lọc từ khóa và báo cáo vi phạm.",
+      "priority": "Cao",
+      "postconditions": "Bình luận có thể bị ẩn nếu vượt ngưỡng report.",
+      "apiMapping": [
+        "POST/PUT /movies/{id}/rating",
+        "POST /movies/{id}/comments",
+        "GET /movies/{id}/comments",
+        "DELETE /comments/{id}",
+        "POST /comments/{id}/report"
+      ],
+      "nonFunctionalRequirements": ["Rate limit bình luận", "Mask dữ liệu nhạy cảm"]
+    },
+    {
+      "id": "BE-11",
+      "title": "Thông báo (email & in-app)",
+      "description": "Gửi và hiển thị thông báo tập mới, khuyến mãi.",
+      "priority": "Cao",
+      "apiMapping": [
+        "GET /notifications",
+        "PUT /notifications/{id}/read",
+        "POST /notifications/subscribe"
+      ],
+      "nonFunctionalRequirements": ["Email queue + retry", "In-app pagination"]
+    },
+    {
+      "id": "BE-12",
+      "title": "Thanh toán & Hóa đơn điện tử",
+      "description": "Tạo phiên thanh toán với cổng PG, xử lý webhook, kích hoạt subscription và phát hành hóa đơn.",
+      "priority": "Cao",
+      "postconditions": "Subscription active, hóa đơn được tạo.",
+      "apiMapping": [
+        "POST /billing/checkout",
+        "POST /billing/webhook",
+        "GET /billing/subscriptions/me",
+        "GET /billing/invoices/me"
+      ],
+      "nonFunctionalRequirements": ["Idempotency key", "Xác thực webhook bằng HMAC"]
+    },
+    {
+      "id": "BE-13",
+      "title": "CMS – CRUD nội dung",
+      "description": "Quản trị viên quản lý phim/season/episode/genre, upload asset qua pre-signed URL.",
+      "priority": "Cao",
+      "preconditions": "Admin có quyền phù hợp.",
+      "apiMapping": [
+        "POST/PUT/DELETE /cms/movies",
+        ".../seasons",
+        ".../episodes",
+        ".../genres",
+        "POST /cms/assets/upload"
+      ],
+      "nonFunctionalRequirements": ["RBAC", "Audit log đầy đủ"]
+    },
+    {
+      "id": "BE-14",
+      "title": "Ingest → Transcode → Đóng gói HLS",
+      "description": "Tạo job ingest; worker FFmpeg xử lý, tải renditions lên storage và cập nhật DB.",
+      "priority": "Cao",
+      "postconditions": "HLS sẵn sàng phân phối qua CDN.",
+      "apiMapping": [
+        "POST /cms/ingest/jobs",
+        "GET /internal/ingest/next",
+        "POST /internal/ingest/{jobId}/complete"
+      ],
+      "nonFunctionalRequirements": ["Theo dõi % tiến độ", "Autoscale worker theo hàng đợi"]
+    },
+    {
+      "id": "BE-15",
+      "title": "Quản lý người dùng & Phân quyền (Admin)",
+      "description": "Xem người dùng, cập nhật vai trò, khóa/mở khóa.",
+      "priority": "Cao",
+      "apiMapping": [
+        "GET /cms/users",
+        "PUT /cms/users/{id}/roles",
+        "PUT /cms/users/{id}/status"
+      ],
+      "nonFunctionalRequirements": ["Chỉ SuperAdmin mới thay đổi role"]
+    },
+    {
+      "id": "BE-16",
+      "title": "Gói cước & Mã khuyến mãi",
+      "description": "Quản lý plan và mã khuyến mãi; xác thực promo trước khi thanh toán.",
+      "priority": "Cao",
+      "apiMapping": ["POST/PUT/DELETE /cms/plans", "GET /plans/public", "POST /billing/promos/validate"],
+      "nonFunctionalRequirements": ["Ràng buộc thời hạn/giới hạn lượt dùng", "Không thể áp nhiều mã trái điều kiện"]
+    },
+    {
+      "id": "BE-17",
+      "title": "Dashboard vận hành",
+      "description": "Tổng hợp số liệu cho admin theo thời gian.",
+      "priority": "Cao",
+      "apiMapping": [
+        "GET /cms/dashboard/overview?from=...&to=...",
+        "GET /cms/dashboard/playback/errors/top",
+        "GET /cms/dashboard/revenue"
+      ],
+      "nonFunctionalRequirements": ["Cache kết quả tổng hợp", "Dữ liệu gần-real-time"]
+    }
+  ],
+  "frontendUseCases": [
+    {
+      "id": "FE-01",
+      "title": "Onboarding & Đăng nhập/Đăng ký",
+      "description": "Luồng UI cho đăng nhập/đăng ký bằng Email/OTP/OAuth, lưu token an toàn và điều hướng về trang chủ.",
+      "priority": "Cao",
+      "relatedApis": [
+        "POST /auth/login",
+        "POST /auth/register",
+        "POST /auth/otp/request",
+        "POST /auth/otp/verify",
+        "POST /auth/oauth/callback"
+      ],
+      "nonFunctionalRequirements": ["FMP ≤ 2.5s trên 4G", "Ưu tiên httpOnly cookie cho token"]
+    },
+    {
+      "id": "FE-02",
+      "title": "Trang Home & Duyệt danh mục",
+      "description": "Hiển thị banner, danh mục Trending/New Releases/Genres với lọc và phân trang.",
+      "priority": "Cao",
+      "relatedApis": ["GET /catalog/collections", "GET /catalog/movies?..."],
+      "nonFunctionalRequirements": ["Infinite scroll mượt", "Giảm layout shift (CLS thấp)"]
+    },
+    {
+      "id": "FE-03",
+      "title": "Tìm kiếm & Gợi ý",
+      "description": "Autosuggest sau 250ms debounce; trang kết quả có phân loại.",
+      "priority": "Cao",
+      "relatedApis": ["GET /search/suggest?q=..."],
+      "nonFunctionalRequirements": ["Điều hướng bằng bàn phím", "Highlight từ khóa trong gợi ý"]
+    },
+    {
+      "id": "FE-04",
+      "title": "Trang chi tiết phim",
+      "description": "Trình bày metadata, trailer, danh sách tập, nút xem, watchlist, đánh giá và bình luận.",
+      "priority": "Cao",
+      "relatedApis": [
+        "GET /catalog/movies/{id}",
+        "GET /catalog/movies/{id}/related",
+        "PUT /users/me/parental"
+      ],
+      "nonFunctionalRequirements": ["Không lộ artwork 18+ khi bị khóa bởi PIN"]
+    },
+    {
+      "id": "FE-05",
+      "title": "Player HLS & Continue Watching",
+      "description": "Gọi start playback để lấy URL HLS, khởi chạy player, ghi nhận tiến độ xem.",
+      "priority": "Cao",
+      "relatedApis": ["POST /playback/start", "PUT /users/me/progress", "GET /users/me/progress"],
+      "nonFunctionalRequirements": ["Startup ≤ 3s (p95)", "Rebuffering ratio ≤ 1.5%"]
+    },
+    {
+      "id": "FE-06",
+      "title": "Watchlist (UI)",
+      "description": "Thêm/xóa vào Watchlist với cập nhật lạc quan và trang danh sách riêng.",
+      "priority": "Cao",
+      "relatedApis": [
+        "POST /users/me/watchlist",
+        "DELETE /users/me/watchlist/{id}",
+        "GET /users/me/watchlist"
+      ],
+      "nonFunctionalRequirements": ["Optimistic UI", "Thông báo khi lỗi mạng"]
+    },
+    {
+      "id": "FE-07",
+      "title": "Đánh giá & Bình luận (UI)",
+      "description": "Gửi rating và bình luận; chặn client-side các từ khóa cấm; có báo cáo vi phạm.",
+      "priority": "Cao",
+      "relatedApis": [
+        "POST/PUT /movies/{id}/rating",
+        "POST /movies/{id}/comments",
+        "DELETE /comments/{id}",
+        "POST /comments/{id}/report"
+      ],
+      "nonFunctionalRequirements": ["Hiển thị lỗi validation gần trường nhập", "Rate limit client-side"]
+    },
+    {
+      "id": "FE-08",
+      "title": "Thông báo in-app & theo dõi series",
+      "description": "Xem danh sách thông báo, đánh dấu đã đọc; theo dõi series để nhận thông báo tập mới.",
+      "priority": "Cao",
+      "relatedApis": ["GET /notifications", "PUT /notifications/{id}/read", "POST /notifications/subscribe"]
+    },
+    {
+      "id": "FE-09",
+      "title": "Thanh toán & Hóa đơn (UI)",
+      "description": "Chọn gói, áp mã promo, mở phiên thanh toán với PG, hiển thị trạng thái và hóa đơn.",
+      "priority": "Cao",
+      "relatedApis": [
+        "POST /billing/checkout",
+        "GET /billing/subscriptions/me",
+        "GET /billing/invoices/me"
+      ],
+      "nonFunctionalRequirements": ["Hiển thị trạng thái pending", "Xử lý lỗi PG thân thiện"]
+    },
+    {
+      "id": "FE-10",
+      "title": "Quản lý Hồ sơ & Parental (UI)",
+      "description": "Đổi avatar, ngôn ngữ; cài đặt PIN parental và rating limit.",
+      "priority": "Cao",
+      "relatedApis": ["GET/PUT /users/me/profile", "PUT /users/me/parental"],
+      "nonFunctionalRequirements": ["Mask ký tự PIN", "Hiển thị cooldown nếu nhập sai nhiều lần"]
+    },
+    {
+      "id": "FE-11",
+      "title": "CMS – Quản trị nội dung (UI Admin)",
+      "description": "Dashboard, CRUD nội dung, upload qua pre-signed URL, theo dõi Ingest Jobs.",
+      "priority": "Cao",
+      "relatedApis": [
+        "POST/PUT/DELETE /cms/movies",
+        ".../seasons",
+        ".../episodes",
+        ".../genres",
+        "POST /cms/assets/upload",
+        "GET /cms/ingest/jobs"
+      ],
+      "nonFunctionalRequirements": ["RBAC ẩn/khóa nút theo vai trò", "Cảnh báo khi rời form chưa lưu"]
+    }
+  ]
+}
